@@ -22,6 +22,8 @@ body.lp-tuning #lp-pages { margin-right: 296px; }
 .lp-tune-number { display: flex; align-items: center; gap: 4px; }
 .lp-tune-number span { color: #777; width: 16px; }
 .lp-tune-readout { margin: 8px 0; color: #444; line-height: 1.4; }
+.lp-tune-ruler { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; cursor: pointer; }
+.lp-tune-ruler input { margin: 0; }
 .lp-tune-actions { display: flex; gap: 8px; }
 .lp-tune-actions button { font: 12px sans-serif; padding: 3px 10px; cursor: pointer; }
 .lp-tune-actions button[disabled] { opacity: 0.5; cursor: default; }

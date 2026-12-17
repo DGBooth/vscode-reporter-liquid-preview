@@ -14,6 +14,23 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-17
+
+### Added
+- **Go to template** in the HTML preview's toolbar: like the element picker in a browser's developer tools, point at part of the page in the Edit or PDF preview tab to see the template line that made it, and click to go there in the editor. Markup written in the template goes to its exact line and column; what a tag, filter or `{{ }}` put on the page goes to that tag. The page is only marked with lines while it's on, and the template's own output is unchanged by it.
+
+### Changed
+- The HTML preview is much faster on long templates, and several open previews no longer slow each other down:
+  - Only previews in view are refreshed: a preview tab behind another one is refreshed when it's shown again.
+  - Typing refreshes a preview when you pause (150ms), or once a second during a long burst, instead of rendering back to back for every key, which also kept other extensions waiting.
+  - The PDF preview's document and the HTML source are only built while their tab is showing. Building both on every edit, for tabs nobody was looking at, was most of a refresh, and they made up most of the page sent to the preview.
+  - The `money` filter renders many times faster. It was most of the render time of a report that uses it in a loop.
+  - The PDF preview's ruler no longer re-reads the whole page's settings on every pointer move.
+- The PDF preview's ruler is off until you tick **Ruler** in the page settings panel, so it isn't in the way when you're only reading the pages.
+
+### Fixed
+- Switching between the Edit and HTML source tabs on a long template could freeze the preview for half a minute or more while Chromium laid the source out. It now takes a fraction of a second.
+
 ## [1.19.0] - 2026-11-25
 
 ### Added

@@ -12,6 +12,8 @@ const { parseChecks, runChecks, asPreviewShowsIt, acceptCheck, relocateCheck } =
 // inlined into each preview document.
 const BUILDER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'test-builder.js'), 'utf8');
 const BUILDER_STYLES = require('fs').readFileSync(path.join(__dirname, 'webview', 'test-builder.css'), 'utf8');
+// The HTML preview's "Go to template" picker (see webview/source-picker.js).
+const PICKER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'source-picker.js'), 'utf8');
 // The HTML preview's "SelectPdf pages" view (see webview/selectpdf-pages.js
 // and selectpdf-page.js), likewise.
 const PAGES_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'selectpdf-pages.js'), 'utf8');
@@ -161,11 +163,13 @@ function activate(context) {
 
             htmlFullPreviews[preview.id] = { preview, panel };
             wirePreviewMessages(panel, { exportSpec: () => exportSpec(preview.templateUri) });
+            refreshWhenShown(preview, panel, () => refreshHtmlFullPanel(preview, panel));
 
             await queueRefresh(preview, () => refreshHtmlFullPanel(preview, panel));
 
             panel.onDidDispose(() => {
                 delete htmlFullPreviews[preview.id];
+                forgetPreview(preview);
                 clearPreviewDiagnostics(preview);
             });
         }
@@ -176,7 +180,11 @@ function activate(context) {
         if (document) await exportSpec(document.fileName);
     }));
 
-    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(async (textDocumentChangeEvent) => {
+    context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(textDocumentChangeEvent => {
+        // Saving, or only the dirty state changing, changes nothing to render.
+        const changes = textDocumentChangeEvent.contentChanges;
+        if (Array.isArray(changes) && changes.length === 0) return;
+
         // Update text previews
         let documentPreviews = getDocumentPreviews(previewContentProvider, textDocumentChangeEvent.document);
         for (let documentPreview of documentPreviews) {
@@ -191,7 +199,8 @@ function activate(context) {
             }
         }
 
-        // Update HTML previews
+        // Update HTML previews, once typing pauses (see afterTyping), and only
+        // those in view (see refreshIfShown).
         for (let id in htmlPreviews) {
             let { preview, panel } = htmlPreviews[id];
             let isTemplate = preview.templateUri === textDocumentChangeEvent.document.fileName;
@@ -199,7 +208,7 @@ function activate(context) {
             if (isTemplate || isData) {
                 preview.templateDirty = preview.templateDirty || isTemplate;
                 preview.dataDirty = preview.dataDirty || isData;
-                await queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+                afterTyping(preview, () => refreshIfShown(preview, panel, () => refreshHtmlPanel(preview, panel)));
             }
         }
 
@@ -207,7 +216,7 @@ function activate(context) {
         for (let id in htmlFullPreviews) {
             let { preview, panel } = htmlFullPreviews[id];
             if (preview.templateUri === textDocumentChangeEvent.document.fileName) {
-                await queueRefresh(preview, () => refreshHtmlFullPanel(preview, panel));
+                afterTyping(preview, () => refreshIfShown(preview, panel, () => refreshHtmlFullPanel(preview, panel)));
             }
         }
     }));
@@ -218,7 +227,7 @@ function activate(context) {
         if (!event.affectsConfiguration('reporterLiquidPreview.selectPdf')) return;
         for (let id in htmlPreviews) {
             let { preview, panel } = htmlPreviews[id];
-            queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+            refreshIfShown(preview, panel, () => refreshHtmlPanel(preview, panel));
         }
     }));
 
@@ -238,7 +247,7 @@ function activate(context) {
         for (let id in htmlPreviews) {
             if (refreshLinks(htmlPreviews[id])) {
                 const { preview, panel } = htmlPreviews[id];
-                queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+                refreshIfShown(preview, panel, () => refreshHtmlPanel(preview, panel));
             }
         }
         for (let id in htmlFullPreviews) refreshLinks(htmlFullPreviews[id]);
@@ -254,7 +263,7 @@ function activate(context) {
         if (!dir) return;
         for (let id in htmlPreviews) {
             const { preview, panel } = htmlPreviews[id];
-            if (preview.templateUri && path.dirname(preview.templateUri) === dir) queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+            if (preview.templateUri && path.dirname(preview.templateUri) === dir) refreshIfShown(preview, panel, () => refreshHtmlPanel(preview, panel));
         }
     };
     context.subscriptions.push(definitionWatcher, definitionWatcher.onDidChange(onDefinitionChanged), definitionWatcher.onDidCreate(onDefinitionChanged), definitionWatcher.onDidDelete(onDefinitionChanged));
@@ -307,6 +316,7 @@ const viewSourceStyles = `
   .lp-action.lp-reset { margin-left: 0; }
   .lp-source { display: none; }
   .lp-source-hint { font-family: sans-serif; font-size: 12px; color: var(--vscode-descriptionForeground, #444); margin-bottom: 8px; }
+  .lp-source pre .lp-source-block { display: block; }
   .lp-source pre { background: none; border: none; margin: 0; padding: 2px 4px; color: var(--vscode-editor-foreground, #333); font-family: var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, monospace); font-size: var(--vscode-editor-font-size, 12px); line-height: 1.5; white-space: pre-wrap; word-break: break-word; cursor: text; }
 
   .lp-tk-tag, .lp-tk-doctype, .lp-tk-punct { color: #800000; }
@@ -335,7 +345,14 @@ const htmlPreviewStyles = `
   .editor:has(input[type="radio"]) { border: 2px solid #1976d2; background: #e3f2fd; }
   .editor:has(input[type="text"]), .editor:has(textarea) { border: 2px solid #f57c00; background: #fff8e1; }
   .editor:has(input[type="radio"]) label { display: block; padding: 6px 10px; margin: 4px 0; border: 1px solid #90caf9; border-radius: 3px; background: white; }
-  .editor-intro { display: block; font-size: 11px; font-weight: bold; font-family: sans-serif; margin-bottom: 4px; }`
+  .editor-intro { display: block; font-size: 11px; font-weight: bold; font-family: sans-serif; margin-bottom: 4px; }
+  /* "Go to template" (see webview/source-picker.js). */
+  .lp-pick + .lp-action { margin-left: 0; }
+  .lp-action.lp-pick[aria-pressed="true"] { background: #0078d4; border-color: #0078d4; color: white; }
+  body:has(#lp-show-source:checked) .lp-pick, body.lp-building .lp-pick { display: none; }
+  body.lp-picking #lp-rendered-root, body.lp-picking #lp-rendered-root *, body.lp-picking .lp-sheet { cursor: crosshair !important; }
+  #lp-rendered-root .lp-pick-hover { outline: 2px solid #0078d4 !important; outline-offset: -1px !important; background-color: rgba(0, 120, 212, 0.08) !important; }
+  .lp-pick-tip { position: fixed; z-index: 9700; pointer-events: none; font: 11px sans-serif; color: #fff; background: #0078d4; padding: 2px 6px; border-radius: 3px; white-space: nowrap; }`
     + viewSourceStyles;
 
 // Syntax-highlight a tag's markup: punctuation, tag name, attribute names and
@@ -378,21 +395,51 @@ function highlightTagMarkup(text) {
 // follow the editor's default light/dark themes (see the .lp-tk-* rules).
 function highlightHtml(html) {
     let out = '';
+    for (const tok of tokenizeHtml(html)) out += highlightToken(tok);
+    return out;
+}
+
+function highlightToken(tok) {
+    if (tok.type === 'text') return escapeHtml(tok.text);
+    if (tok.type === 'raw') {
+        return highlightTagMarkup(tok.openTag) + escapeHtml(tok.body)
+            + (tok.closeTag ? highlightTagMarkup(tok.closeTag) : '');
+    }
+    if (tok.kind === 'comment') return `<span class="lp-tk-comment">${escapeHtml(tok.text)}</span>`;
+    if (tok.kind === 'doctype') return `<span class="lp-tk-doctype">${escapeHtml(tok.text)}</span>`;
+    return highlightTagMarkup(tok.text);
+}
+
+// highlightHtml, in blocks of SOURCE_BLOCK_LINES lines (see .lp-source-block).
+// As one run of inline text, a long page's source took Chromium tens of
+// seconds to lay out, each time the HTML source tab was shown or measured;
+// as blocks it takes a fraction of a second. Blocks end after a newline in
+// the text between tags, never inside a token, so the text is unchanged:
+// each block's last newline ends its last line, as it would in one block.
+const SOURCE_BLOCK_LINES = 200;
+
+function highlightHtmlInBlocks(html, size = SOURCE_BLOCK_LINES) {
+    const blocks = [];
+    let out = '';
+    let lines = 0;
     for (const tok of tokenizeHtml(html)) {
-        if (tok.type === 'text') {
-            out += escapeHtml(tok.text);
-        } else if (tok.type === 'raw') {
-            out += highlightTagMarkup(tok.openTag) + escapeHtml(tok.body)
-                + (tok.closeTag ? highlightTagMarkup(tok.closeTag) : '');
-        } else if (tok.kind === 'comment') {
-            out += `<span class="lp-tk-comment">${escapeHtml(tok.text)}</span>`;
-        } else if (tok.kind === 'doctype') {
-            out += `<span class="lp-tk-doctype">${escapeHtml(tok.text)}</span>`;
-        } else {
-            out += highlightTagMarkup(tok.text);
+        if (tok.type !== 'text') {
+            out += highlightToken(tok);
+            continue;
+        }
+        const parts = tok.text.split('\n');
+        for (let i = 0; i < parts.length; i++) {
+            out += escapeHtml(parts[i]);
+            if (i === parts.length - 1) continue;
+            out += '\n';
+            if (++lines % size === 0) {
+                blocks.push(out);
+                out = '';
+            }
         }
     }
-    return out;
+    if (out) blocks.push(out);
+    return blocks.map(block => `<span class="lp-source-block">${block}</span>`).join('');
 }
 
 // Content of the Full HTML Preview, which shows the template spec (see
@@ -480,6 +527,51 @@ function queueRefresh(preview, run) {
     return next;
 }
 
+// Refresh a preview only if its panel can be seen. One that's hidden (a tab
+// behind another) is marked out of date instead and refreshed when it's shown
+// again (see refreshWhenShown): every open preview re-rendering on every edit
+// is what made several of them slow each other down.
+function refreshIfShown(preview, panel, refresh) {
+    if (panel.visible === false) {
+        preview.outOfDate = true;
+        return Promise.resolve();
+    }
+    preview.outOfDate = false;
+    return queueRefresh(preview, refresh);
+}
+
+function refreshWhenShown(preview, panel, refresh) {
+    if (typeof panel.onDidChangeViewState !== 'function') return;
+    panel.onDidChangeViewState(() => {
+        if (panel.visible && preview.outOfDate) refreshIfShown(preview, panel, refresh);
+    });
+}
+
+// Edits come a keystroke at a time. A preview is refreshed once they pause for
+// EDIT_PAUSE_MS, or every EDIT_MAX_WAIT_MS during a long burst, so it keeps
+// up with typing without rendering for every key: the extension host is
+// shared with every other extension, and rendering back to back starves them.
+const EDIT_PAUSE_MS = 150;
+const EDIT_MAX_WAIT_MS = 1000;
+
+function afterTyping(preview, run) {
+    const now = Date.now();
+    if (!preview.typingTimer) preview.typingSince = now;
+    clearTimeout(preview.typingTimer);
+    const wait = Math.max(0, Math.min(EDIT_PAUSE_MS, preview.typingSince + EDIT_MAX_WAIT_MS - now));
+    preview.typingTimer = setTimeout(() => {
+        preview.typingTimer = null;
+        if (!preview.closed) run();
+    }, wait);
+}
+
+// A closed preview: nothing waiting to refresh it may run.
+function forgetPreview(preview) {
+    preview.closed = true;
+    clearTimeout(preview.typingTimer);
+    preview.typingTimer = null;
+}
+
 // Push new content into a preview panel: the first call sets the full webview
 // document, later calls patch it in place via a message (see buildPreviewHtml)
 // so the view isn't reloaded on every edit.
@@ -529,16 +621,55 @@ async function openHtmlPreview(preview) {
             return queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
         },
         // Page settings tried in the PDF preview's panel, to keep.
-        saveSelectPdfSettings: message => saveSelectPdfSettings(message.settings, preview.templateUri)
+        saveSelectPdfSettings: message => saveSelectPdfSettings(message.settings, preview.templateUri),
+        // The reader chose a tab: see setPreviewView.
+        setView: message => setPreviewView(preview, panel, message.view),
+        // "Go to template" was turned on or off: see setPreviewPicking.
+        setPicking: message => setPreviewPicking(preview, panel, message.on === true),
+        // "Go to template": the reader picked part of the page, marked with
+        // the line that made it (see annotateSources). Only ever this
+        // preview's own template is opened.
+        revealTemplate: message => {
+            const line = Number(message.line);
+            const col = Number(message.col);
+            if (!preview.templateUri || !Number.isInteger(line) || line < 1) return;
+            return revealInEditor(preview.templateUri, line, Number.isInteger(col) && col > 0 ? col : 1);
+        }
     });
+    refreshWhenShown(preview, panel, () => refreshHtmlPanel(preview, panel));
 
     await queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
 
     panel.onDidDispose(() => {
         delete htmlPreviews[preview.id];
+        forgetPreview(preview);
         clearPreviewDiagnostics(preview);
     });
     return panel;
+}
+
+// The HTML preview's tabs, as the webview names them (see buildPreviewHtml).
+// Only the tab showing is given what it needs: the PDF preview's document
+// (rendered a second time, as it is read) and the highlighted HTML source are
+// each bigger than the page itself, so building both on every edit for tabs
+// nobody was looking at was most of the cost of a refresh.
+const PREVIEW_VIEWS = ['edit', 'pdf', 'source'];
+
+function setPreviewView(preview, panel, view) {
+    const next = PREVIEW_VIEWS.includes(view) ? view : 'edit';
+    const before = preview.view || 'edit';
+    preview.view = next;
+    // The Edit tab is in every refresh; another one is filled in now.
+    if (next !== before && next !== 'edit') return queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+}
+
+// "Go to template" is picking: the page is sent again with each element
+// marked with the template line that made it, and is while picking goes on.
+// Turned off, the marks go with the next refresh.
+function setPreviewPicking(preview, panel, on) {
+    const before = !!preview.picking;
+    preview.picking = on;
+    if (on && !before) return queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
 }
 
 // Output as the preview displays it (see asPreviewShowsIt): the tree the
@@ -606,15 +737,25 @@ async function refreshHtmlPanel(preview, panel) {
 
     // The data, with the answers given in this preview over the ones in it.
     const data = dataWithAnswers(preview);
+    // `rendered` is the output as the template made it, for the problems and
+    // the HTML source; `shown` is what the page shows. While "Go to template"
+    // is picking, that's the same with each element marked with the template
+    // line that made it (see annotateSources); otherwise it's `rendered`: the
+    // marks add about as much again to the page, and are only of use then.
+    const sources = !!preview.picking;
     let rendered;
+    let shown;
     try {
-        const result = await renderWithDiagnostics(preview.template, data, preview.templateUri);
+        const result = await renderWithDiagnostics(preview.template, data, preview.templateUri, { sources });
         rendered = result.rendered;
+        shown = sources ? result.annotated : rendered;
         preview.lastRenderedHtml = rendered;
+        preview.lastShownHtml = shown;
         if (!templateIsStale) diagnostics.push(...result.diagnostics, ...strayTagDiagnostics(rendered, preview.templateUri));
     } catch (err) {
         if (!templateIsStale) diagnostics.push(liquidDiagnostic('Render error', err, preview.templateUri));
         rendered = preview.lastRenderedHtml || '';
+        shown = preview.lastShownHtml || rendered;
     }
 
     // A definition.json that's there but can't be read pages the template on
@@ -624,18 +765,24 @@ async function refreshHtmlPanel(preview, panel) {
 
     publishDiagnostics(preview, diagnostics);
     const defaultName = preview.dataUri ? path.basename(preview.dataUri, path.extname(preview.dataUri)) : '';
+    const view = preview.view || 'edit';
     // The Edit tab shows the document as it is filled in. The PDF is made from
     // the document as it is read, with the answers applied and no controls, so
-    // that is rendered too, for the PDF preview tab to page.
-    let paged = rendered;
-    try {
-        paged = (await renderWithDiagnostics(preview.template, data, preview.templateUri, { mode: 'view' })).rendered;
-    } catch (err) {
-        paged = rendered;
+    // that is rendered too when the PDF preview tab is showing, for it to page.
+    // The tab's page settings go either way, for the toolbar and its panel.
+    let paged = null;
+    if (view === 'pdf') {
+        try {
+            const result = await renderWithDiagnostics(preview.template, data, preview.templateUri, { mode: 'view', sources });
+            paged = sources ? result.annotated : result.rendered;
+        } catch (err) {
+            paged = shown;
+        }
     }
-    const selectPdf = selectPdfConfig(preview.templateUri, paged, panel.webview);
+    const selectPdf = selectPdfConfig(preview.templateUri, paged, panel.webview, { content: view === 'pdf' });
     const answered = Object.keys(preview.fieldAnswers || {}).length;
-    updatePreviewPanel(panel, preview, buildHtmlPreviewChrome(rendered, selectPdf, { answered }) + buildErrorPaneHtml(diagnostics), rendered, htmlPreviewStyles, { defaultName, edit: preview.builderEdit || null }, true);
+    const chrome = buildHtmlPreviewChrome(rendered, selectPdf, { answered, source: view === 'source', templateName: preview.templateUri ? path.basename(preview.templateUri) : '' });
+    updatePreviewPanel(panel, preview, chrome + buildErrorPaneHtml(diagnostics), shown, htmlPreviewStyles, { defaultName, edit: preview.builderEdit || null }, true);
 }
 
 // The preview's data with the answers given in the preview itself (ticking,
@@ -714,12 +861,17 @@ function readSelectPdfSettings() {
 // What the SelectPdf pages view pages: the output as the template produced
 // it (SelectPdf gets the whole document, not the balanced fragment the
 // rendered view shows), the workspace CSS the preview links, and the page.
-function selectPdfConfig(templateUri, rendered, webview = null) {
-    let css = '';
-    try {
-        css = templateUri ? readCssForFrames(templateUri, webview) : '';
-    } catch (err) {
-        css = '';
+// Without `content` the output and the CSS are left out (html and css are
+// null): the page alone, for the toolbar while the PDF preview tab isn't
+// showing.
+function selectPdfConfig(templateUri, rendered, webview = null, { content = true } = {}) {
+    let css = null;
+    if (content) {
+        try {
+            css = templateUri ? readCssForFrames(templateUri, webview) : '';
+        } catch (err) {
+            css = '';
+        }
     }
     // A template's own definition.json sets its page in Reporter, over the
     // workspace settings. The settings go too, for the page settings panel to
@@ -737,7 +889,7 @@ function selectPdfConfig(templateUri, rendered, webview = null) {
         // Where it was looked for, for the panel to say when there's none.
         definitionPath: templateUri ? path.join(path.dirname(templateUri), 'definition.json') : null,
         css,
-        html: rendered || ''
+        html: content ? rendered || '' : null
     };
 }
 
@@ -768,7 +920,11 @@ function scriptSafeJson(value) {
 // panel with the document's underlying HTML — the same render currently in
 // view, so it reflects the selected data and field values. Kept separate from
 // the rendered document itself (see buildPreviewHtml).
-function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0 } = {}) {
+// The source is formatted and highlighted only with `source` (the HTML source
+// tab is showing): it runs to a node per token, many times the page's own, so
+// it is otherwise left empty and filled in when the tab is chosen. It goes in
+// blocks of lines (see highlightHtmlInBlocks), for Chromium to lay out.
+function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true, templateName = '' } = {}) {
     // The views are tabs: the document as it is filled in, the PDF it becomes
     // (when there are page settings to page it by) and the HTML behind it.
     const tab = (id, label, title, checked = false) =>
@@ -786,11 +942,13 @@ function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0 } = {
             + `<button type="button" class="lp-action lp-pages-tune" data-lp-local="tune-pages" title="Try other page settings here, to match a PDF from production, and save them when they do">Page settings&hellip;</button>`
             + `<script type="application/json" id="lp-selectpdf-config">${scriptSafeJson(selectPdf)}</script>`
         : '';
-    const toolbar = `<div class="lp-toolbar">${tabs}${reset}${pages}`
+    // Like the developer tools' element picker: see webview/source-picker.js.
+    const pick = `<button type="button" class="lp-action lp-pick" data-lp-local="pick-source" data-template="${escapeHtml(templateName)}" aria-pressed="false" title="Go to template: point at part of the page and click to go to the line in the template that made it. Escape stops.">&#8982; Go to template</button>`;
+    const toolbar = `<div class="lp-toolbar">${tabs}${reset}${pages}${pick}`
         + `<button type="button" class="lp-action" data-lp-local="build-test" title="Build a test by clicking the parts of this page that should stay the way they are">Create test&hellip;</button></div>`;
     const sourcePanel = `<div class="lp-source">
 <div class="lp-source-hint">The HTML behind the Edit tab, as rendered with the current data and answers.</div>
-<pre>${highlightHtml(formatHtml(rendered))}</pre>
+<pre>${source ? highlightHtmlInBlocks(formatHtml(rendered)) : ''}</pre>
 </div>`;
     return toolbar + sourcePanel;
 }
@@ -1132,6 +1290,9 @@ ${rendered}
 </div>
 ${pages ? '<div id="lp-pages"></div>' : ''}
 <script nonce="${nonce}">
+    // A snippet to scroll the HTML source to once it arrives: the extension
+    // only sends the source while its tab is showing (see setPreviewView).
+    let pendingSourceSnippet = null;
     window.addEventListener('message', event => {
         const msg = event.data;
         // A stylesheet changed on disk: link them again (see the CSS watcher).
@@ -1164,6 +1325,12 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
         const newLegend = document.querySelector('.lp-legend');
         if (newLegend && legendOpen !== null) newLegend.open = legendOpen;
         window.scrollTo(x, y);
+        const pre = document.querySelector('.lp-source pre');
+        if (pendingSourceSnippet !== null && pre && pre.textContent) {
+            const snippet = pendingSourceSnippet;
+            pendingSourceSnippet = null;
+            scrollSourceToSnippet(snippet);
+        }
     });
 
     // ---- Jump to the source of a problem ----
@@ -1203,6 +1370,19 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
         if (!name || !root || !root.contains(input)) return;
         const value = input.type === 'checkbox' ? String(input.checked) : input.value;
         vscodeApi.postMessage({ type: 'action', action: 'setField', name, value });
+    });
+
+    // ---- Which tab is showing ----
+    // Told to the extension, which only builds what the tab showing needs:
+    // the PDF preview's document and the HTML source are filled in when their
+    // tab is chosen (see setPreviewView).
+    // (The third tab is the PDF preview's, named here only by elimination: the
+    // template spec shares this script and has no PDF preview.)
+    document.addEventListener('change', event => {
+        const input = event.target;
+        if (!input || input.name !== 'lp-view' || !input.checked || !vscodeApi) return;
+        const view = input.id === 'lp-view-edit' ? 'edit' : input.id === 'lp-show-source' ? 'source' : 'pdf';
+        vscodeApi.postMessage({ type: 'action', action: 'setView', view });
     });
 
     // ---- Scroll sync between the rendered view and the HTML source view ----
@@ -1338,7 +1518,10 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
             edit.checked = true;
             const snippet = renderedTopSnippet();
             source.checked = true;
-            scrollSourceToSnippet(snippet);
+            const pre = sourcePre();
+            // Not here yet: scrolled to when the extension sends it.
+            if (pre && pre.textContent) scrollSourceToSnippet(snippet);
+            else pendingSourceSnippet = snippet;
         } else if (input === edit && from === source.id) {
             source.checked = true;
             const snippet = sourceTopSnippet();
@@ -1348,6 +1531,7 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
     });
 </script>
 ${builder ? `<script nonce="${nonce}">${BUILDER_SCRIPT}</script>` : ''}
+${pages ? `<script nonce="${nonce}">${PICKER_SCRIPT}</script>` : ''}
 ${pages ? `<script nonce="${nonce}">${PAGE_GEOMETRY_SCRIPT}${PAGES_SCRIPT}</script>` : ''}
 </body>
 </html>`;
@@ -2416,6 +2600,12 @@ Object.assign(module.exports, {
     selectPdfConfig,
     rebaseCssUrls,
     queueRefresh,
+    highlightHtml,
+    highlightHtmlInBlocks,
+    refreshIfShown,
+    refreshWhenShown,
+    setPreviewView,
+    setPreviewPicking,
     dataWithAnswers,
     buildPreviewHtml,
     cleanLiquidMessage,
@@ -2446,6 +2636,7 @@ Object.assign(module.exports, {
     editTestInBuilder,
     builtTestsFor,
     listBuiltTests,
+    openHtmlPreview,
     findDataFiles,
     pickDataFiles,
     showTestReport,

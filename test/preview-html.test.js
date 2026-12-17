@@ -166,7 +166,7 @@ test('the preview allows only its own scripts: a nonce on each, and a policy nam
 
     const scripts = page.match(/<script\b[^>]*>/g);
     const ours = scripts.filter(tag => tag.includes(`nonce="${nonce}"`));
-    assert.strictEqual(ours.length, 3, 'the preview, the test builder and the pages view');
+    assert.strictEqual(ours.length, 4, 'the preview, the test builder, the template picker and the pages view');
     // Whatever else is a script is data (the builder's styles) or the template's own, which has no nonce.
     for (const tag of scripts.filter(tag => !ours.includes(tag))) {
         assert.ok(tag === '<script>' || /type="(text\/plain|application\/json)"/.test(tag), tag);
@@ -216,4 +216,84 @@ test('refreshes waiting their turn are run as one', async () => {
     // Nothing waiting any more: the next edit gets a refresh of its own.
     await extension.queueRefresh(preview, () => { ran.push('fourth'); });
     assert.deepStrictEqual(ran, ['first', 'second', 'fourth']);
+});
+
+// ---- only what the tab showing needs ----
+
+const { JSDOM } = require('jsdom');
+const configOf = page => JSON.parse(new JSDOM(page).window.document.getElementById('lp-selectpdf-config').textContent);
+const sourceOf = page => new JSDOM(page).window.document.querySelector('.lp-source pre').innerHTML;
+
+test('the Edit tab is sent neither the PDF preview\'s document nor the HTML source, and choosing their tabs fills them in', async () => {
+    stub.workspaceFiles.set(TEMPLATE, '<p>hi {{ name }}</p>');
+    stub.workspaceFiles.set('/w/data.json', '{"name":"Ada"}');
+    const preview = makePreview({ templateUri: TEMPLATE, dataUri: '/w/data.json' });
+    const panel = makePanel();
+
+    await extension.refreshHtmlPanel(preview, panel);
+    let config = configOf(panel.webview.html);
+    assert.strictEqual(config.html, null, 'no document to page');
+    assert.strictEqual(config.css, null, 'nor its CSS');
+    assert.ok(config.geometry && config.settings, 'the page itself still goes, for the toolbar');
+    assert.strictEqual(sourceOf(panel.webview.html), '', 'no source');
+
+    await extension.setPreviewView(preview, panel, 'pdf');
+    config = configOf(chromeOf(panel.chrome()));
+    assert.strictEqual(config.html, '<p>hi Ada</p>', 'the PDF preview tab is rendered for');
+    assert.strictEqual(sourceOf(panel.chrome()), '');
+
+    await extension.setPreviewView(preview, panel, 'source');
+    assert.ok(sourceOf(panel.chrome()).includes('<span class="lp-tk-tag">p</span>'), 'the source, highlighted');
+    assert.strictEqual(configOf(chromeOf(panel.chrome())).html, null);
+
+    const sent = panel.messages.length;
+    await extension.setPreviewView(preview, panel, 'edit');
+    assert.strictEqual(panel.messages.length, sent, 'going back to Edit needs no render');
+    await extension.setPreviewView(preview, panel, 'nonsense');
+    assert.strictEqual(preview.view, 'edit', 'an unknown tab is taken as Edit');
+});
+
+test('a hidden preview isn\'t refreshed until it is shown again', async () => {
+    stub.workspaceFiles.set(TEMPLATE, '<p>one</p>');
+    const preview = makePreview({ templateUri: TEMPLATE });
+    const panel = makePanel();
+    let onViewState = null;
+    panel.onDidChangeViewState = listener => { onViewState = listener; return { dispose() { } }; };
+    const refresh = () => extension.refreshHtmlPanel(preview, panel);
+    extension.refreshWhenShown(preview, panel, refresh);
+    await extension.refreshIfShown(preview, panel, refresh);
+    assert.strictEqual(panel.documents.length, 1);
+
+    panel.visible = false;
+    stub.workspaceFiles.set(TEMPLATE, '<p>two</p>');
+    preview.templateDirty = true;
+    await extension.refreshIfShown(preview, panel, refresh);
+    assert.strictEqual(panel.messages.length, 0, 'nothing rendered while hidden');
+
+    panel.visible = true;
+    onViewState({ webviewPanel: panel });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.strictEqual(panel.messages.length, 1, 'rendered once shown');
+    assert.ok(panel.messages[0].rendered.includes('<p>two</p>'));
+
+    onViewState({ webviewPanel: panel });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.strictEqual(panel.messages.length, 1, 'and not again for being shown while up to date');
+});
+
+test('the HTML source goes in blocks of lines, with its text and highlighting unchanged', () => {
+    const lines = [];
+    for (let i = 0; i < 450; i++) lines.push(i % 3 ? `  <p class="x">line ${i} &amp; more</p>` : `<div\n  data-a="${i}">`);
+    lines.push('<style>\np { color: red }\n</style>');
+    const html = lines.join('\n');
+    const blocked = extension.highlightHtmlInBlocks(html, 200);
+    const blocks = blocked.match(/<span class="lp-source-block">/g).length;
+    assert.ok(blocks >= 3, `${blocks} blocks`);
+    // Taking the block wrappers away gives the highlighting as one run.
+    assert.strictEqual(blocked.replace(/<span class="lp-source-block">|<\/span>(?=<span class="lp-source-block">|$)/g, ''), extension.highlightHtml(html));
+    const text = new JSDOM(`<pre>${blocked}</pre>`).window.document.querySelector('pre').textContent;
+    assert.strictEqual(text, html, 'the text is the source, newline for newline');
+    for (const block of blocked.split('<span class="lp-source-block">').slice(1, -1)) {
+        assert.ok(block.endsWith('\n</span>'), 'each block but the last ends after a newline');
+    }
 });

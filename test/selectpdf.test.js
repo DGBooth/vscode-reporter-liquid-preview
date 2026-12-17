@@ -190,7 +190,8 @@ const TEMPLATE = '/w/report.liquid';
 async function htmlPreview(template, settings = {}) {
     for (const [name, value] of Object.entries(settings)) stub.settings.set('reporterLiquidPreview.selectPdf.' + name, value);
     stub.workspaceFiles.set(TEMPLATE, template);
-    const preview = makePreview({ templateUri: TEMPLATE });
+    // On the PDF preview tab: the document to page is only sent while it shows.
+    const preview = Object.assign(makePreview({ templateUri: TEMPLATE }), { view: 'pdf' });
     const panel = makePanel();
     await extension.refreshHtmlPanel(preview, panel);
     return { preview, panel, page: panel.webview.html };
@@ -270,6 +271,32 @@ test('the PDF preview tab stays chosen across a live edit, and choosing it leave
 
         dom.window.dispatchEvent(new dom.window.MessageEvent('message', { data: { type: 'update', chrome: chromeOf(panel.webview.html).replace('<div id="lp-chrome">', ''), rendered: '<p>two</p>' } }));
         assert.strictEqual(document.getElementById('lp-selectpdf').checked, true);
+    } finally {
+        dom.window.close();
+    }
+});
+
+test('chosen from the Edit tab, the PDF preview asks for its document and waits for it', async () => {
+    stub.workspaceFiles.set(TEMPLATE, '<p>one</p>');
+    const panel = makePanel();
+    await extension.refreshHtmlPanel(makePreview({ templateUri: TEMPLATE }), panel);
+    assert.strictEqual(configIn(panel.webview.html).html, null, 'the Edit tab has no document to page');
+    const posted = [];
+    const dom = new JSDOM(panel.webview.html, {
+        runScripts: 'dangerously',
+        virtualConsole: new VirtualConsole(),
+        pretendToBeVisual: true,
+        beforeParse(window) { window.acquireVsCodeApi = () => ({ postMessage: message => posted.push(message) }); }
+    });
+    const { document } = dom.window;
+    try {
+        const pages = document.getElementById('lp-selectpdf');
+        pages.checked = true;
+        pages.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(posted)), [{ type: 'action', action: 'setView', view: 'pdf' }]);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.match(document.getElementById('lp-selectpdf-pages').textContent, /paging/);
+        assert.strictEqual(document.querySelectorAll('#lp-pages iframe').length, 0, 'nothing paged without the document');
     } finally {
         dom.window.close();
     }
@@ -650,6 +677,43 @@ test('text spacing is a calibration setting: letter-spacing on the body, 0 by de
         assert.deepStrictEqual(JSON.parse(JSON.stringify(live.posted.filter(m => m.action === 'saveSelectPdfSettings').map(m => m.settings))), [{ textSpacing: 0.4 }]);
     } finally {
         live.dom.window.close();
+    }
+});
+
+test('the ruler is off until ticked in the page settings panel, and off again when unticked', async () => {
+    const { page } = await htmlPreview('<p>hi</p>');
+    const live = livePage(page);
+    const { document, dom } = live;
+    try {
+        // The PDF preview tab chosen without paging (jsdom can't lay out), and a
+        // page to hover over in place of the paged ones.
+        document.getElementById('lp-selectpdf').checked = true;
+        const sheet = document.createElement('div');
+        sheet.className = 'lp-sheet';
+        document.getElementById('lp-pages').appendChild(sheet);
+        const hover = () => sheet.dispatchEvent(new dom.window.MouseEvent('mousemove', { bubbles: true, clientX: 5, clientY: 5 }));
+        const shown = () => !!document.getElementById('lp-ruler') && !document.getElementById('lp-ruler').hidden;
+
+        hover();
+        assert.strictEqual(shown(), false, 'off to begin with');
+
+        live.click('[data-lp-local="tune-pages"]');
+        const box = document.getElementById('lp-tune-ruler');
+        assert.strictEqual(box.checked, false);
+        box.checked = true;
+        box.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        hover();
+        assert.strictEqual(shown(), true, 'on once ticked');
+        assert.match(document.getElementById('lp-ruler').textContent, /from the top/);
+        assert.strictEqual(live.posted.length, 0, 'not a page setting: nothing is tried or saved');
+
+        box.checked = false;
+        box.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        assert.strictEqual(shown(), false, 'hidden as soon as it\u2019s unticked');
+        hover();
+        assert.strictEqual(shown(), false);
+    } finally {
+        dom.window.close();
     }
 });
 

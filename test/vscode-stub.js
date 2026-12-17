@@ -247,7 +247,8 @@ const vscode = {
                 viewType,
                 title,
                 disposed: false,
-                webview: { html: '', onDidReceiveMessage: () => new Disposable(), postMessage: () => Promise.resolve(true) },
+                // The message listener is kept, for a test to post to the extension.
+                webview: { html: '', onDidReceiveMessage: listener => { panel.webview._listener = listener; return new Disposable(); }, postMessage: () => Promise.resolve(true), asWebviewUri: uri => uri },
                 reveal() { },
                 onDidDispose: listener => { panel._onDispose = listener; return new Disposable(); },
                 dispose() { panel.disposed = true; if (panel._onDispose) panel._onDispose(); }
