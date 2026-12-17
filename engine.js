@@ -109,24 +109,160 @@ function trackTagName(name, ctx, args = {}) {
 // own RenderError — except for RenderBreakError, which carries the HTML
 // rendered before a {% break %} and would otherwise only see the one template
 // we passed down.
+//
+// While a render is mapped (see renderWithDiagnostics' `sources`), the loop
+// also records which template made each piece of the output: see the source
+// map, below.
 function trackRenderPosition(engine) {
     const renderTemplates = engine.renderer.renderTemplates.bind(engine.renderer);
     engine.renderer.renderTemplates = async function (templates, ctx) {
         let html = '';
+        const mapping = _mapping;
+        const segments = mapping ? [] : null;
         for (const template of templates) {
             const previousToken = _currentToken;
             _currentToken = template.token || previousToken;
+            const frame = mapping ? { calls: [] } : null;
+            if (frame) mapping.push(frame);
             try {
-                html += await renderTemplates([template], ctx);
+                const piece = await renderTemplates([template], ctx);
+                if (frame) segments.push(segmentOf(template, html.length, piece, frame.calls));
+                html += piece;
             } catch (err) {
-                if (err.name === 'RenderBreakError') err.resolvedHTML = html + (err.resolvedHTML || '');
+                if (err.name === 'RenderBreakError') {
+                    const inner = err.resolvedHTML || '';
+                    if (frame) segments.push(segmentOf(template, html.length, inner, frame.calls));
+                    err.resolvedHTML = html + inner;
+                    // The loop takes this as the iteration's output; map it.
+                    if (frame) {
+                        mapping.pop();
+                        reportCall(mapping, err.resolvedHTML, segments);
+                        mapping.push(frame);
+                    }
+                }
                 throw err;
             } finally {
                 _currentToken = previousToken;
+                if (frame) mapping.pop();
             }
         }
+        if (mapping) reportCall(mapping, html, segments);
         return html;
     };
+}
+
+// ---- where the output came from ------------------------------------------------
+//
+// The HTML preview lets a reader click part of the page to go to the template
+// line that made it. The render itself is left alone: markers in the output
+// would be seen by the template too ({% capture %} takes its output as a
+// string, an editor its content as text). Instead, each pass through the loop
+// above records, for each template it renders, where its output starts and
+// ends, and where in that output the renders it made in turn (a block's body,
+// each time round a loop) came out. A render whose output doesn't appear as it
+// is, captured or filtered, maps no further than the tag that took it.
+// annotateSources then looks each opening tag of the finished output up.
+
+// The renders in progress, innermost last, while a render is mapped; else null.
+let _mapping = null;
+// The map of the last mapped render: { out, segments } for the whole output.
+let _lastSourceMap = null;
+
+function reportCall(mapping, out, segments) {
+    const parent = mapping[mapping.length - 1];
+    if (parent) parent.calls.push({ out, segments });
+    else _lastSourceMap = { out, segments };
+}
+
+// One template's part of a render's output: [start, end), the template's
+// token, and the renders it made, each where its output is found in this one.
+function segmentOf(template, start, piece, calls) {
+    const groups = [];
+    let cursor = 0;
+    for (const call of calls) {
+        if (!call.out) continue;
+        const at = piece.indexOf(call.out, cursor);
+        if (at === -1) continue;
+        groups.push({ base: at, end: at + call.out.length, segments: call.segments });
+        cursor = at + call.out.length;
+    }
+    return { start, end: start + piece.length, template, groups };
+}
+
+// The innermost segment holding `offset`, in a sorted list, by halving.
+function segmentAt(segments, offset) {
+    let lo = 0;
+    let hi = segments.length - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const s = segments[mid];
+        if (offset < s.start) hi = mid - 1;
+        else if (offset >= s.end) lo = mid + 1;
+        else return s;
+    }
+    return null;
+}
+
+// The template position that made the output at `offset`: { line, col }, or
+// null where no template of this file made it.
+function sourceAt(map, offset) {
+    let segments = map.segments;
+    let at = offset;
+    let found = null;
+    for (;;) {
+        const segment = segmentAt(segments, at);
+        if (!segment) break;
+        const within = at - segment.start;
+        const group = segment.groups.find(g => within >= g.base && within < g.end);
+        if (group) {
+            segments = group.segments;
+            at = within - group.base;
+            found = { segment, within };
+            continue;
+        }
+        return positionIn(segment, within);
+    }
+    return found ? positionIn(found.segment, found.within) : null;
+}
+
+// A position in the template for `within` characters into a segment's output.
+// Markup straight from the template is copied as it is, so it has the exact
+// line and column; anything a tag or {{ }} made is that tag's position.
+function positionIn(segment, within) {
+    const token = segment.template && segment.template.token;
+    if (!token || typeof token.line !== 'number' || token.file) return null;
+    const col = typeof token.col === 'number' ? token.col : 1;
+    if (token.type !== 'html' || typeof token.raw !== 'string') return { line: token.line, col };
+    // The token's value is its raw text less the whitespace {%- -%} trimmed.
+    const value = typeof segment.template.str === 'string' ? segment.template.str : token.value;
+    const lead = Math.max(0, token.raw.indexOf(value));
+    const upTo = token.raw.slice(0, lead + within);
+    const lastBreak = upTo.lastIndexOf('\n');
+    let line = token.line;
+    for (let i = upTo.indexOf('\n'); i !== -1; i = upTo.indexOf('\n', i + 1)) line++;
+    return { line, col: lastBreak === -1 ? col + upTo.length : upTo.length - lastBreak };
+}
+
+// The output with each opening tag marked with where in the template it came
+// from: data-rlp-at="line:col", after the tag's name. Only the copy the
+// preview shows is marked; stripSources takes the marks out again.
+function annotateSources(html, map) {
+    if (!map || map.out !== html) return html;
+    let out = '';
+    let offset = 0;
+    for (const tok of tokenizeHtml(html)) {
+        const whole = tok.type === 'raw' ? tok.openTag + tok.body + tok.closeTag : tok.text;
+        const opens = tok.type === 'raw' || (tok.type === 'tag' && tok.kind === 'open');
+        const position = opens ? sourceAt(map, offset) : null;
+        const name = position ? /^<[a-zA-Z][a-zA-Z0-9-]*/.exec(whole) : null;
+        out += name ? `${name[0]} data-rlp-at="${position.line}:${position.col}"${whole.slice(name[0].length)}` : whole;
+        offset += whole.length;
+    }
+    return out;
+}
+
+function stripSources(html) {
+    return String(html).replace(/ data-rlp-at="\d+:\d+"/g, '');
 }
 
 // Record a warning raised at the position currently being rendered.
@@ -680,8 +816,13 @@ let _renderQueue = Promise.resolve();
 // template read a field its tags left unanswered, or went through them all, it
 // is rendered again with those answers filled in. Most templates never read
 // an unanswered field and render once.
+//
+// With `options.sources`, the result also has `annotated`: the output with
+// each opening tag marked with the template position that made it (see
+// annotateSources), for the preview to take a reader from the page to the line.
 function renderWithDiagnostics(template, data, file, options = {}) {
     const mode = options.mode === 'view' ? 'view' : 'edit';
+    const sources = options.sources === true;
     const run = async () => {
         const given = data ? data.fields : undefined;
         // Something other than an object under `fields` is left as it is.
@@ -703,6 +844,8 @@ function renderWithDiagnostics(template, data, file, options = {}) {
                 });
             }
             _currentWarnings = [];
+            _mapping = sources ? [] : null;
+            _lastSourceMap = null;
             try {
                 const rendered = await liquidEngine.render(template, scope);
                 const unanswered = watching ? Array.from(tracker.defaults).filter(([name]) => !(name in fields)) : [];
@@ -717,9 +860,18 @@ function renderWithDiagnostics(template, data, file, options = {}) {
                 for (const warning of _currentWarnings) {
                     diagnostics.push(diagnostic('warning', 'Warning', warning.message, file, warning.location));
                 }
-                return { rendered, diagnostics };
+                if (!sources) return { rendered, diagnostics };
+                let annotated = rendered;
+                try {
+                    annotated = annotateSources(rendered, _lastSourceMap);
+                } catch (err) {
+                    // A page that can't be traced to the template is still shown.
+                }
+                return { rendered, diagnostics, annotated };
             } finally {
                 _currentWarnings = null;
+                _mapping = null;
+                _lastSourceMap = null;
             }
         }
     };
@@ -863,6 +1015,8 @@ module.exports = {
     formatHtml,
     strayClosingTags,
     renderWithDiagnostics,
+    annotateSources,
+    stripSources,
     diagnostic,
     liquidDiagnostic,
     cleanLiquidMessage,

@@ -12,6 +12,8 @@ const { parseChecks, runChecks, asPreviewShowsIt, acceptCheck, relocateCheck } =
 // inlined into each preview document.
 const BUILDER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'test-builder.js'), 'utf8');
 const BUILDER_STYLES = require('fs').readFileSync(path.join(__dirname, 'webview', 'test-builder.css'), 'utf8');
+// The HTML preview's "Go to template" picker (see webview/source-picker.js).
+const PICKER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'source-picker.js'), 'utf8');
 // The HTML preview's "SelectPdf pages" view (see webview/selectpdf-pages.js
 // and selectpdf-page.js), likewise.
 const PAGES_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'selectpdf-pages.js'), 'utf8');
@@ -343,7 +345,14 @@ const htmlPreviewStyles = `
   .editor:has(input[type="radio"]) { border: 2px solid #1976d2; background: #e3f2fd; }
   .editor:has(input[type="text"]), .editor:has(textarea) { border: 2px solid #f57c00; background: #fff8e1; }
   .editor:has(input[type="radio"]) label { display: block; padding: 6px 10px; margin: 4px 0; border: 1px solid #90caf9; border-radius: 3px; background: white; }
-  .editor-intro { display: block; font-size: 11px; font-weight: bold; font-family: sans-serif; margin-bottom: 4px; }`
+  .editor-intro { display: block; font-size: 11px; font-weight: bold; font-family: sans-serif; margin-bottom: 4px; }
+  /* "Go to template" (see webview/source-picker.js). */
+  .lp-pick + .lp-action { margin-left: 0; }
+  .lp-action.lp-pick[aria-pressed="true"] { background: #0078d4; border-color: #0078d4; color: white; }
+  body:has(#lp-show-source:checked) .lp-pick, body.lp-building .lp-pick { display: none; }
+  body.lp-picking #lp-rendered-root, body.lp-picking #lp-rendered-root *, body.lp-picking .lp-sheet { cursor: crosshair !important; }
+  #lp-rendered-root .lp-pick-hover { outline: 2px solid #0078d4 !important; outline-offset: -1px !important; background-color: rgba(0, 120, 212, 0.08) !important; }
+  .lp-pick-tip { position: fixed; z-index: 9700; pointer-events: none; font: 11px sans-serif; color: #fff; background: #0078d4; padding: 2px 6px; border-radius: 3px; white-space: nowrap; }`
     + viewSourceStyles;
 
 // Syntax-highlight a tag's markup: punctuation, tag name, attribute names and
@@ -614,7 +623,18 @@ async function openHtmlPreview(preview) {
         // Page settings tried in the PDF preview's panel, to keep.
         saveSelectPdfSettings: message => saveSelectPdfSettings(message.settings, preview.templateUri),
         // The reader chose a tab: see setPreviewView.
-        setView: message => setPreviewView(preview, panel, message.view)
+        setView: message => setPreviewView(preview, panel, message.view),
+        // "Go to template" was turned on or off: see setPreviewPicking.
+        setPicking: message => setPreviewPicking(preview, panel, message.on === true),
+        // "Go to template": the reader picked part of the page, marked with
+        // the line that made it (see annotateSources). Only ever this
+        // preview's own template is opened.
+        revealTemplate: message => {
+            const line = Number(message.line);
+            const col = Number(message.col);
+            if (!preview.templateUri || !Number.isInteger(line) || line < 1) return;
+            return revealInEditor(preview.templateUri, line, Number.isInteger(col) && col > 0 ? col : 1);
+        }
     });
     refreshWhenShown(preview, panel, () => refreshHtmlPanel(preview, panel));
 
@@ -641,6 +661,15 @@ function setPreviewView(preview, panel, view) {
     preview.view = next;
     // The Edit tab is in every refresh; another one is filled in now.
     if (next !== before && next !== 'edit') return queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
+}
+
+// "Go to template" is picking: the page is sent again with each element
+// marked with the template line that made it, and is while picking goes on.
+// Turned off, the marks go with the next refresh.
+function setPreviewPicking(preview, panel, on) {
+    const before = !!preview.picking;
+    preview.picking = on;
+    if (on && !before) return queueRefresh(preview, () => refreshHtmlPanel(preview, panel));
 }
 
 // Output as the preview displays it (see asPreviewShowsIt): the tree the
@@ -708,15 +737,25 @@ async function refreshHtmlPanel(preview, panel) {
 
     // The data, with the answers given in this preview over the ones in it.
     const data = dataWithAnswers(preview);
+    // `rendered` is the output as the template made it, for the problems and
+    // the HTML source; `shown` is what the page shows. While "Go to template"
+    // is picking, that's the same with each element marked with the template
+    // line that made it (see annotateSources); otherwise it's `rendered`: the
+    // marks add about as much again to the page, and are only of use then.
+    const sources = !!preview.picking;
     let rendered;
+    let shown;
     try {
-        const result = await renderWithDiagnostics(preview.template, data, preview.templateUri);
+        const result = await renderWithDiagnostics(preview.template, data, preview.templateUri, { sources });
         rendered = result.rendered;
+        shown = sources ? result.annotated : rendered;
         preview.lastRenderedHtml = rendered;
+        preview.lastShownHtml = shown;
         if (!templateIsStale) diagnostics.push(...result.diagnostics, ...strayTagDiagnostics(rendered, preview.templateUri));
     } catch (err) {
         if (!templateIsStale) diagnostics.push(liquidDiagnostic('Render error', err, preview.templateUri));
         rendered = preview.lastRenderedHtml || '';
+        shown = preview.lastShownHtml || rendered;
     }
 
     // A definition.json that's there but can't be read pages the template on
@@ -734,15 +773,16 @@ async function refreshHtmlPanel(preview, panel) {
     let paged = null;
     if (view === 'pdf') {
         try {
-            paged = (await renderWithDiagnostics(preview.template, data, preview.templateUri, { mode: 'view' })).rendered;
+            const result = await renderWithDiagnostics(preview.template, data, preview.templateUri, { mode: 'view', sources });
+            paged = sources ? result.annotated : result.rendered;
         } catch (err) {
-            paged = rendered;
+            paged = shown;
         }
     }
     const selectPdf = selectPdfConfig(preview.templateUri, paged, panel.webview, { content: view === 'pdf' });
     const answered = Object.keys(preview.fieldAnswers || {}).length;
-    const chrome = buildHtmlPreviewChrome(rendered, selectPdf, { answered, source: view === 'source' });
-    updatePreviewPanel(panel, preview, chrome + buildErrorPaneHtml(diagnostics), rendered, htmlPreviewStyles, { defaultName, edit: preview.builderEdit || null }, true);
+    const chrome = buildHtmlPreviewChrome(rendered, selectPdf, { answered, source: view === 'source', templateName: preview.templateUri ? path.basename(preview.templateUri) : '' });
+    updatePreviewPanel(panel, preview, chrome + buildErrorPaneHtml(diagnostics), shown, htmlPreviewStyles, { defaultName, edit: preview.builderEdit || null }, true);
 }
 
 // The preview's data with the answers given in the preview itself (ticking,
@@ -884,7 +924,7 @@ function scriptSafeJson(value) {
 // tab is showing): it runs to a node per token, many times the page's own, so
 // it is otherwise left empty and filled in when the tab is chosen. It goes in
 // blocks of lines (see highlightHtmlInBlocks), for Chromium to lay out.
-function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true } = {}) {
+function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true, templateName = '' } = {}) {
     // The views are tabs: the document as it is filled in, the PDF it becomes
     // (when there are page settings to page it by) and the HTML behind it.
     const tab = (id, label, title, checked = false) =>
@@ -902,7 +942,9 @@ function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, sour
             + `<button type="button" class="lp-action lp-pages-tune" data-lp-local="tune-pages" title="Try other page settings here, to match a PDF from production, and save them when they do">Page settings&hellip;</button>`
             + `<script type="application/json" id="lp-selectpdf-config">${scriptSafeJson(selectPdf)}</script>`
         : '';
-    const toolbar = `<div class="lp-toolbar">${tabs}${reset}${pages}`
+    // Like the developer tools' element picker: see webview/source-picker.js.
+    const pick = `<button type="button" class="lp-action lp-pick" data-lp-local="pick-source" data-template="${escapeHtml(templateName)}" aria-pressed="false" title="Go to template: point at part of the page and click to go to the line in the template that made it. Escape stops.">&#8982; Go to template</button>`;
+    const toolbar = `<div class="lp-toolbar">${tabs}${reset}${pages}${pick}`
         + `<button type="button" class="lp-action" data-lp-local="build-test" title="Build a test by clicking the parts of this page that should stay the way they are">Create test&hellip;</button></div>`;
     const sourcePanel = `<div class="lp-source">
 <div class="lp-source-hint">The HTML behind the Edit tab, as rendered with the current data and answers.</div>
@@ -1489,6 +1531,7 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
     });
 </script>
 ${builder ? `<script nonce="${nonce}">${BUILDER_SCRIPT}</script>` : ''}
+${pages ? `<script nonce="${nonce}">${PICKER_SCRIPT}</script>` : ''}
 ${pages ? `<script nonce="${nonce}">${PAGE_GEOMETRY_SCRIPT}${PAGES_SCRIPT}</script>` : ''}
 </body>
 </html>`;
@@ -2562,6 +2605,7 @@ Object.assign(module.exports, {
     refreshIfShown,
     refreshWhenShown,
     setPreviewView,
+    setPreviewPicking,
     dataWithAnswers,
     buildPreviewHtml,
     cleanLiquidMessage,
@@ -2592,6 +2636,7 @@ Object.assign(module.exports, {
     editTestInBuilder,
     builtTestsFor,
     listBuiltTests,
+    openHtmlPreview,
     findDataFiles,
     pickDataFiles,
     showTestReport,

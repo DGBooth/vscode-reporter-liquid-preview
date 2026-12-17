@@ -14,6 +14,9 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+### Added
+- **Go to template** in the HTML preview's toolbar: like the element picker in a browser's developer tools, point at part of the page in the Edit or PDF preview tab to see the template line that made it, and click to go there in the editor. Markup written in the template goes to its exact line and column; what a tag, filter or `{{ }}` put on the page goes to that tag. The page is only marked with lines while it's on, and the template's own output is unchanged by it.
+
 ### Changed
 - The HTML preview is much faster on long templates, and several open previews no longer slow each other down:
   - Only previews in view are refreshed: a preview tab behind another one is refreshed when it's shown again.

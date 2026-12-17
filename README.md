@@ -55,6 +55,14 @@ Reporter shows a document two ways: an edit mode, where the adviser ticks the op
 - Answers given in the preview are laid over the ones under `fields` in the data file and last as long as the preview does; the data file isn't changed. **Reset answers** goes back to the data file's.
 - Tests render the Edit tab's document from the data file, so **Create test…** asks you to reset any answers given in the preview first.
 
+#### Go to template
+
+**Go to template** in the toolbar finds the line in the template that made part of the page, as the element picker in a browser's developer tools does. Press it, point at the page in the **Edit** or **PDF preview** tab, and the part under the pointer is outlined with its line (`td · letter.liquid:21`). Click it and the template opens at that line, in the editor it's already open in. One click ends it; so does Escape, or the button again. While it's on, a click only picks: it doesn't tick a field or follow a link.
+
+- Markup written in the template goes to its own line and column, each time round a loop to the loop's line.
+- What a tag or `{{ }}` puts on the page goes to that tag: a field's controls to its `optional`, `choice` or `editor`, `markdownify`'s output to its `{{ }}`, and HTML from a `capture` to the `{{ }}` that prints it.
+- Pressing it renders the page once more, with each element marked with its line; on the PDF preview tab the pages are made again, so give a long document a moment. The marks are only sent while it's on, and the template sees nothing of them: a capture, a filter and a test get the output they always did.
+
 #### HTML source
 
 The **HTML source** tab swaps the rendered document for the HTML behind it — the same render currently in view, reflecting the selected data file and field values. This replaces the need to keep a separate text preview open alongside the HTML preview.
@@ -479,6 +487,7 @@ use them.
 | `template-tests.js` | Suites: reading them, running cases, the report, editing a suite in place. |
 | `output-checks.js` | Checks: parsing the output as a browser would, selectors and row labels, accepting and relocating. |
 | `webview/test-builder.js` | The point-and-click test builder in the HTML preview. |
+| `webview/source-picker.js` | **Go to template**: from part of the page to the template line that made it (the marks come from `annotateSources` in `engine.js`). |
 | `selectpdf-page.js` | The SelectPdf page from the settings: size, margins, scale. |
 | `webview/selectpdf-pages.js` | The SelectPdf pages view: lays the document out, finds where each page ends, and draws the sheets. |
 | `formatter.js` | Format Document: the layout, the `{%-` house style, and the before/after rendering check. |
