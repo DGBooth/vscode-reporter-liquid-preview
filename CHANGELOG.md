@@ -14,6 +14,14 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+### Changed
+- The HTML preview is much faster on long templates, and several open previews no longer slow each other down:
+  - Only previews in view are refreshed: a preview tab behind another one is refreshed when it's shown again.
+  - Typing refreshes a preview when you pause (150ms), or once a second during a long burst, instead of rendering back to back for every key, which also kept other extensions waiting.
+  - The PDF preview's document and the HTML source are only built while their tab is showing. Building both on every edit, for tabs nobody was looking at, was most of a refresh, and they made up most of the page sent to the preview.
+  - The `money` filter renders many times faster. It was most of the render time of a report that uses it in a loop.
+  - The PDF preview's ruler no longer re-reads the whole page's settings on every pointer move.
+
 ## [1.19.0] - 2026-11-25
 
 ### Added

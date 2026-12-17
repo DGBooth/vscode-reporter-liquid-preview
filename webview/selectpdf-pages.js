@@ -967,14 +967,26 @@
     let run = 0;
     let timer = null;
     let lastCount = null;
+    let waitingForContent = false;
 
     // What to page, as the extension sent it, with the page worked out again
     // from any settings being tried in the page settings panel.
+    // The config is parsed once per update, not on every call: it carries the
+    // whole document and its CSS, and the ruler asks for it on every move of
+    // the pointer. An update replaces the toolbar, so a new node is a new
+    // config. The copy handed out is shallow, so a page being tried never
+    // changes the one kept.
+    let parsedNode = null;
+    let parsedConfig = null;
     function readConfig() {
         const node = document.getElementById('lp-selectpdf-config');
         if (!node) return null;
-        let config;
-        try { config = JSON.parse(node.textContent); } catch (err) { return null; }
+        if (node !== parsedNode) {
+            try { parsedConfig = JSON.parse(node.textContent); } catch (err) { parsedConfig = null; }
+            parsedNode = node;
+        }
+        if (!parsedConfig) return null;
+        const config = Object.assign({}, parsedConfig);
         if (trial && config.settings && geometryApi()) {
             // A value tried and since saved is the setting now, not a trial.
             for (const name of Object.keys(trial)) {
@@ -1230,6 +1242,14 @@
         const target = host();
         if (!config || !target) return;
         showGeometry(config);
+        // The extension sends the document to page only while this tab is
+        // showing; just chosen, it's on its way, and paged when it comes.
+        if (config.html === null || config.html === undefined) {
+            waitingForContent = true;
+            setStatus('· paging…');
+            return;
+        }
+        waitingForContent = false;
         setStatus(lastCount == null ? '· paging…' : `· ${lastCount} page${lastCount === 1 ? '' : 's'}…`);
         let result;
         try {
@@ -1311,7 +1331,7 @@
         else if (panel) showReadout(config);
         if (!active()) return;
         setStatus(lastCount == null ? '' : `· ${lastCount} page${lastCount === 1 ? '' : 's'}…`);
-        schedule(250);
+        schedule(waitingForContent ? 0 : 250);
     });
 
     function refit() {

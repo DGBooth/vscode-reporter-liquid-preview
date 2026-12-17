@@ -296,6 +296,11 @@ function markdownToHtml(md) {
     return out.join('\n');
 }
 
+// The money filter's format, made once: toLocaleString with options builds a
+// new formatter on every call, which made `money` in a loop most of the cost
+// of rendering a long report. The output is the same.
+const MONEY_FORMAT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 function registerCustomFilters(engine) {
     // markdownify filter: render Markdown text as HTML, as in Reporter
     // (e.g. "- Test" becomes a bullet point). The wrapper div lets the
@@ -315,7 +320,7 @@ function registerCustomFilters(engine) {
     engine.registerFilter('money', value => {
         const num = parseFloat(value);
         if (isNaN(num)) return value;
-        return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return MONEY_FORMAT.format(num);
     });
 
     // slice filter: override built-in to warn instead of error when the value is missing

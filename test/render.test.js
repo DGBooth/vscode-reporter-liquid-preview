@@ -112,3 +112,12 @@ test('a placeholder is greyed-out text in the empty box, and a title is escaped'
     assert.ok(out.includes('<span class="editor-intro">Risk &amp; &lt;reward&gt;</span>'), out);
     assert.ok(out.includes('placeholder="Type here" value=""'), 'a placeholder, with nothing typed');
 });
+
+// The money filter keeps one formatter rather than building one per value;
+// the figures are the ones toLocaleString gives.
+test('money formats as before: two decimals, comma separators', async () => {
+    const values = [0, 1, -1.005, 1234567.891, '42', '3.14159', 1e21];
+    const out = await extension.renderForTest('{% for v in values %}[{{ v | money }}]{% endfor %}[{{ "n/a" | money }}]', { values }, '/w/money.liquid');
+    const expected = values.map(v => `[${parseFloat(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}]`).join('') + '[n/a]';
+    assert.strictEqual(out.html, expected);
+});

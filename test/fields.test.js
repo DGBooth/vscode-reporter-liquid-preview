@@ -82,7 +82,7 @@ const renderedOf = page => page.slice(page.indexOf('<div id="lp-rendered-root">'
 const pagedOf = page => JSON.parse(new JSDOM(page).window.document.getElementById('lp-selectpdf-config').textContent).html;
 
 test('the preview opens on the Edit tab, and the PDF preview pages the document as it is read', async () => {
-    const { page } = await htmlPreview(LETTER);
+    const { page } = await htmlPreview(LETTER, { view: 'pdf' });
     const tabs = [...chromeOf(page).matchAll(/<input type="radio" name="lp-view" id="([^"]+)"( checked)?>([^<]+)/g)].map(m => [m[1], m[3], !!m[2]]);
     assert.deepStrictEqual(tabs, [['lp-view-edit', 'Edit', true], ['lp-selectpdf', 'PDF preview', false], ['lp-show-source', 'HTML source', false]]);
     assert.ok(!chromeOf(page).includes('type="checkbox"'), 'tabs, not checkboxes');
@@ -91,7 +91,7 @@ test('the preview opens on the Edit tab, and the PDF preview pages the document 
 });
 
 test('an answer given in the preview is rendered, laid over the data file\'s, and can be reset', async () => {
-    const { preview, panel } = await htmlPreview(LETTER, { data: { name: 'Ada', fields: { sign: '1' } }, fieldAnswers: { ps: 'true' } });
+    const { preview, panel } = await htmlPreview(LETTER, { data: { name: 'Ada', fields: { sign: '1' } }, fieldAnswers: { ps: 'true' }, view: 'pdf' });
     assert.match(renderedOf(panel.webview.html), /id="ps"[^>]* checked=""/);
     assert.match(renderedOf(panel.webview.html), /id="sign-2"[^>]* checked=""/, 'the data file\'s answer still holds');
     assert.ok(pagedOf(panel.webview.html).includes('PS see you soon'));
@@ -104,7 +104,7 @@ test('an answer given in the preview is rendered, laid over the data file\'s, an
     assert.ok(!panel.messages[panel.messages.length - 1].rendered.includes('checked="" ><span class="optional-content">'));
 });
 
-test('answering a field is posted to the extension, and choosing a tab is not', async () => {
+test('answering a field is posted to the extension, and choosing a tab says only which tab', async () => {
     const { page } = await htmlPreview(LETTER);
     const posted = [];
     const dom = new JSDOM(page, {
@@ -132,7 +132,8 @@ test('answering a field is posted to the extension, and choosing a tab is not', 
         assert.deepStrictEqual(JSON.parse(JSON.stringify(posted)), [
             { type: 'action', action: 'setField', name: 'ps', value: 'true' },
             { type: 'action', action: 'setField', name: 'sign', value: '1' },
-            { type: 'action', action: 'setField', name: 'note', value: 'typed' }
+            { type: 'action', action: 'setField', name: 'note', value: 'typed' },
+            { type: 'action', action: 'setView', view: 'pdf' }
         ]);
     } finally {
         dom.window.close();
