@@ -21,6 +21,7 @@ version bump, so a version can include work committed before its bump.
   - The PDF preview's document and the HTML source are only built while their tab is showing. Building both on every edit, for tabs nobody was looking at, was most of a refresh, and they made up most of the page sent to the preview.
   - The `money` filter renders many times faster. It was most of the render time of a report that uses it in a loop.
   - The PDF preview's ruler no longer re-reads the whole page's settings on every pointer move.
+- The PDF preview's ruler is off until you tick **Ruler** in the page settings panel, so it isn't in the way when you're only reading the pages.
 
 ### Fixed
 - Switching between the Edit and HTML source tabs on a long template could freeze the preview for half a minute or more while Chromium laid the source out. It now takes a fraction of a second.

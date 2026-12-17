@@ -680,6 +680,43 @@ test('text spacing is a calibration setting: letter-spacing on the body, 0 by de
     }
 });
 
+test('the ruler is off until ticked in the page settings panel, and off again when unticked', async () => {
+    const { page } = await htmlPreview('<p>hi</p>');
+    const live = livePage(page);
+    const { document, dom } = live;
+    try {
+        // The PDF preview tab chosen without paging (jsdom can't lay out), and a
+        // page to hover over in place of the paged ones.
+        document.getElementById('lp-selectpdf').checked = true;
+        const sheet = document.createElement('div');
+        sheet.className = 'lp-sheet';
+        document.getElementById('lp-pages').appendChild(sheet);
+        const hover = () => sheet.dispatchEvent(new dom.window.MouseEvent('mousemove', { bubbles: true, clientX: 5, clientY: 5 }));
+        const shown = () => !!document.getElementById('lp-ruler') && !document.getElementById('lp-ruler').hidden;
+
+        hover();
+        assert.strictEqual(shown(), false, 'off to begin with');
+
+        live.click('[data-lp-local="tune-pages"]');
+        const box = document.getElementById('lp-tune-ruler');
+        assert.strictEqual(box.checked, false);
+        box.checked = true;
+        box.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        hover();
+        assert.strictEqual(shown(), true, 'on once ticked');
+        assert.match(document.getElementById('lp-ruler').textContent, /from the top/);
+        assert.strictEqual(live.posted.length, 0, 'not a page setting: nothing is tried or saved');
+
+        box.checked = false;
+        box.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        assert.strictEqual(shown(), false, 'hidden as soon as it\u2019s unticked');
+        hover();
+        assert.strictEqual(shown(), false);
+    } finally {
+        dom.window.close();
+    }
+});
+
 test('the PDF preview has a ruler: distances from the page edges, in inches and points', () => {
     // Checked in Chromium: hovering the top of a letter's address gives
     // "1.75in (126.0pt) from the top", against 126.5pt worked out from the

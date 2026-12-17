@@ -1007,6 +1007,8 @@
     // uses (selectpdf-page.js, inlined before this script).
 
     let trial = null;
+    // Whether the ruler is on (see the ruler, below).
+    let rulerOn = false;
     // The width the docked panel takes, its margin included (see the CSS).
     const TUNE_PANEL_ROOM = 304;
     const geometryApi = () => root.__rlpPageGeometry || null;
@@ -1066,6 +1068,7 @@
             + '<p class="lp-tune-definition" id="lp-tune-definition" hidden></p>'
             + `<div class="lp-tune-grid">${rows}</div>`
             + '<div class="lp-tune-readout" id="lp-tune-readout"></div>'
+            + `<label class="lp-tune-ruler"><input type="checkbox" id="lp-tune-ruler" data-tune-ruler${rulerOn ? ' checked' : ''}> Ruler: hover over a page to measure it</label>`
             + '<div class="lp-tune-actions"><button type="button" data-tune="save">Save to workspace settings</button><button type="button" data-tune="revert">Revert</button></div>';
         document.body.appendChild(panel);
         return panel;
@@ -1347,6 +1350,10 @@
     // guide across the page: to measure the preview as a production PDF is
     // measured. The sheets may be drawn smaller to fit the panel, so the
     // distance is taken from the page's size, not the screen's.
+    //
+    // Off until ticked in the page settings panel, where matching production
+    // is done, and for as long as this preview is open. Off, a move of the
+    // pointer does nothing at all.
     const PX_PER_PT = 96 / 72;
     function ruler() {
         let tip = document.getElementById('lp-ruler');
@@ -1364,7 +1371,20 @@
         }
         return { tip, guide: document.getElementById('lp-ruler-guide') };
     }
+    function hideRuler() {
+        const tip = document.getElementById('lp-ruler');
+        const guide = document.getElementById('lp-ruler-guide');
+        if (tip) tip.hidden = true;
+        if (guide) guide.hidden = true;
+    }
+    document.addEventListener('change', event => {
+        const input = event.target;
+        if (!input || !input.hasAttribute || !input.hasAttribute('data-tune-ruler')) return;
+        rulerOn = input.checked;
+        if (!rulerOn) hideRuler();
+    });
     document.addEventListener('mousemove', event => {
+        if (!rulerOn) return;
         const sheet = event.target && event.target.closest ? event.target.closest('.lp-sheet') : null;
         const { tip, guide } = ruler();
         const config = sheet && active() ? readConfig() : null;
