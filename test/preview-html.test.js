@@ -281,3 +281,19 @@ test('a hidden preview isn\'t refreshed until it is shown again', async () => {
     assert.strictEqual(panel.messages.length, 1, 'and not again for being shown while up to date');
 });
 
+test('the HTML source goes in blocks of lines, with its text and highlighting unchanged', () => {
+    const lines = [];
+    for (let i = 0; i < 450; i++) lines.push(i % 3 ? `  <p class="x">line ${i} &amp; more</p>` : `<div\n  data-a="${i}">`);
+    lines.push('<style>\np { color: red }\n</style>');
+    const html = lines.join('\n');
+    const blocked = extension.highlightHtmlInBlocks(html, 200);
+    const blocks = blocked.match(/<span class="lp-source-block">/g).length;
+    assert.ok(blocks >= 3, `${blocks} blocks`);
+    // Taking the block wrappers away gives the highlighting as one run.
+    assert.strictEqual(blocked.replace(/<span class="lp-source-block">|<\/span>(?=<span class="lp-source-block">|$)/g, ''), extension.highlightHtml(html));
+    const text = new JSDOM(`<pre>${blocked}</pre>`).window.document.querySelector('pre').textContent;
+    assert.strictEqual(text, html, 'the text is the source, newline for newline');
+    for (const block of blocked.split('<span class="lp-source-block">').slice(1, -1)) {
+        assert.ok(block.endsWith('\n</span>'), 'each block but the last ends after a newline');
+    }
+});

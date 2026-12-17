@@ -22,6 +22,9 @@ version bump, so a version can include work committed before its bump.
   - The `money` filter renders many times faster. It was most of the render time of a report that uses it in a loop.
   - The PDF preview's ruler no longer re-reads the whole page's settings on every pointer move.
 
+### Fixed
+- Switching between the Edit and HTML source tabs on a long template could freeze the preview for half a minute or more while Chromium laid the source out. It now takes a fraction of a second.
+
 ## [1.19.0] - 2026-11-25
 
 ### Added

@@ -314,6 +314,7 @@ const viewSourceStyles = `
   .lp-action.lp-reset { margin-left: 0; }
   .lp-source { display: none; }
   .lp-source-hint { font-family: sans-serif; font-size: 12px; color: var(--vscode-descriptionForeground, #444); margin-bottom: 8px; }
+  .lp-source pre .lp-source-block { display: block; }
   .lp-source pre { background: none; border: none; margin: 0; padding: 2px 4px; color: var(--vscode-editor-foreground, #333); font-family: var(--vscode-editor-font-family, "SF Mono", Monaco, Menlo, Consolas, monospace); font-size: var(--vscode-editor-font-size, 12px); line-height: 1.5; white-space: pre-wrap; word-break: break-word; cursor: text; }
 
   .lp-tk-tag, .lp-tk-doctype, .lp-tk-punct { color: #800000; }
@@ -385,21 +386,51 @@ function highlightTagMarkup(text) {
 // follow the editor's default light/dark themes (see the .lp-tk-* rules).
 function highlightHtml(html) {
     let out = '';
+    for (const tok of tokenizeHtml(html)) out += highlightToken(tok);
+    return out;
+}
+
+function highlightToken(tok) {
+    if (tok.type === 'text') return escapeHtml(tok.text);
+    if (tok.type === 'raw') {
+        return highlightTagMarkup(tok.openTag) + escapeHtml(tok.body)
+            + (tok.closeTag ? highlightTagMarkup(tok.closeTag) : '');
+    }
+    if (tok.kind === 'comment') return `<span class="lp-tk-comment">${escapeHtml(tok.text)}</span>`;
+    if (tok.kind === 'doctype') return `<span class="lp-tk-doctype">${escapeHtml(tok.text)}</span>`;
+    return highlightTagMarkup(tok.text);
+}
+
+// highlightHtml, in blocks of SOURCE_BLOCK_LINES lines (see .lp-source-block).
+// As one run of inline text, a long page's source took Chromium tens of
+// seconds to lay out, each time the HTML source tab was shown or measured;
+// as blocks it takes a fraction of a second. Blocks end after a newline in
+// the text between tags, never inside a token, so the text is unchanged:
+// each block's last newline ends its last line, as it would in one block.
+const SOURCE_BLOCK_LINES = 200;
+
+function highlightHtmlInBlocks(html, size = SOURCE_BLOCK_LINES) {
+    const blocks = [];
+    let out = '';
+    let lines = 0;
     for (const tok of tokenizeHtml(html)) {
-        if (tok.type === 'text') {
-            out += escapeHtml(tok.text);
-        } else if (tok.type === 'raw') {
-            out += highlightTagMarkup(tok.openTag) + escapeHtml(tok.body)
-                + (tok.closeTag ? highlightTagMarkup(tok.closeTag) : '');
-        } else if (tok.kind === 'comment') {
-            out += `<span class="lp-tk-comment">${escapeHtml(tok.text)}</span>`;
-        } else if (tok.kind === 'doctype') {
-            out += `<span class="lp-tk-doctype">${escapeHtml(tok.text)}</span>`;
-        } else {
-            out += highlightTagMarkup(tok.text);
+        if (tok.type !== 'text') {
+            out += highlightToken(tok);
+            continue;
+        }
+        const parts = tok.text.split('\n');
+        for (let i = 0; i < parts.length; i++) {
+            out += escapeHtml(parts[i]);
+            if (i === parts.length - 1) continue;
+            out += '\n';
+            if (++lines % size === 0) {
+                blocks.push(out);
+                out = '';
+            }
         }
     }
-    return out;
+    if (out) blocks.push(out);
+    return blocks.map(block => `<span class="lp-source-block">${block}</span>`).join('');
 }
 
 // Content of the Full HTML Preview, which shows the template spec (see
@@ -851,7 +882,8 @@ function scriptSafeJson(value) {
 // the rendered document itself (see buildPreviewHtml).
 // The source is formatted and highlighted only with `source` (the HTML source
 // tab is showing): it runs to a node per token, many times the page's own, so
-// it is otherwise left empty and filled in when the tab is chosen.
+// it is otherwise left empty and filled in when the tab is chosen. It goes in
+// blocks of lines (see highlightHtmlInBlocks), for Chromium to lay out.
 function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true } = {}) {
     // The views are tabs: the document as it is filled in, the PDF it becomes
     // (when there are page settings to page it by) and the HTML behind it.
@@ -874,7 +906,7 @@ function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, sour
         + `<button type="button" class="lp-action" data-lp-local="build-test" title="Build a test by clicking the parts of this page that should stay the way they are">Create test&hellip;</button></div>`;
     const sourcePanel = `<div class="lp-source">
 <div class="lp-source-hint">The HTML behind the Edit tab, as rendered with the current data and answers.</div>
-<pre>${source ? highlightHtml(formatHtml(rendered)) : ''}</pre>
+<pre>${source ? highlightHtmlInBlocks(formatHtml(rendered)) : ''}</pre>
 </div>`;
     return toolbar + sourcePanel;
 }
@@ -2525,6 +2557,8 @@ Object.assign(module.exports, {
     selectPdfConfig,
     rebaseCssUrls,
     queueRefresh,
+    highlightHtml,
+    highlightHtmlInBlocks,
     refreshIfShown,
     refreshWhenShown,
     setPreviewView,
