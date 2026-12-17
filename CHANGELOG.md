@@ -14,6 +14,8 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-17
+
 ### Added
 - **Go to template** in the HTML preview's toolbar: like the element picker in a browser's developer tools, point at part of the page in the Edit or PDF preview tab to see the template line that made it, and click to go there in the editor. Markup written in the template goes to its exact line and column; what a tag, filter or `{{ }}` put on the page goes to that tag. The page is only marked with lines while it's on, and the template's own output is unchanged by it.
 
