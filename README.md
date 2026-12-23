@@ -63,6 +63,20 @@ Reporter shows a document two ways: an edit mode, where the adviser ticks the op
 - What a tag or `{{ }}` puts on the page goes to that tag: a field's controls to its `optional`, `choice` or `editor`, `markdownify`'s output to its `{{ }}`, and HTML from a `capture` to the `{{ }}` that prints it.
 - Pressing it renders the page once more, with each element marked with its line; on the PDF preview tab the pages are made again, so give a long document a moment. The marks are only sent while it's on, and the template sees nothing of them: a capture, a filter and a test get the output they always did.
 
+#### CSS inspector
+
+Turn on **Reporter Liquid Preview › Inspect On Hover** in VS Code's settings (`reporterLiquidPreview.inspectOnHover`) to see what styles part of the page. Point at it in the **Edit** or **PDF preview** tab and a card shows:
+
+- the element's name (`div.row.total`), its size and `display`, and the borders it's really drawn with, each side on its own when they differ;
+- each CSS rule that matches it, strongest first, with the file it's in. A declaration something stronger overrides is struck out; where only part of a shorthand is, the card says which part (`border: 1px solid grey` with `border-right overridden`);
+- rules for its `::before` and `::after`, and what it inherits, from which element.
+
+It only looks: fields and links work as usual. It stands aside while **Go to template** or **Create test…** is on. Some things to know:
+
+- A declaration the browser can't read (a misspelt property, a value that isn't valid) is dropped before the inspector sees it. If something in your CSS isn't on the card at all, look for a mistake there, or for a selector that doesn't match.
+- Rules from "the preview" are the preview's own, and aren't in the finished document. In the PDF preview, a margin added to push content to the next page is labelled as the preview's.
+- The browser's built-in styles aren't listed, nor are stylesheets brought in with `@import` that can't be read (the card names those). Rules in `@container` and `@scope` are listed but marked, as the inspector can't tell whether they apply.
+
 #### HTML source
 
 The **HTML source** tab swaps the rendered document for the HTML behind it — the same render currently in view, reflecting the selected data file and field values. This replaces the need to keep a separate text preview open alongside the HTML preview.
@@ -445,6 +459,7 @@ Pin the tag to the version of the extension you have installed (see [Releases](h
 | `reporterLiquidPreview.dataFolders` | none | Where data files are kept: the only places [data files](#data-files) are looked for. |
 | `reporterLiquidPreview.dataLinks` | none | Which data files go with which template, by name. |
 | `reporterLiquidPreview.autoClose` | on | Closing as you type in `.liquid` files: the `%}` after `{%-`, block end tags, HTML closing tags. |
+| `reporterLiquidPreview.inspectOnHover` | off | The [CSS inspector](#css-inspector) in the HTML preview. |
 | `reporterLiquidPreview.format.printWidth` | 120 | Where Format Document wraps lines. |
 | `reporterLiquidPreview.checkForUpdates` | on | The daily check for a new release. |
 | `reporterLiquidPreview.selectPdf.pageSize` | `A4` | [SelectPdf pages](#selectpdf-pages): `PdfPageSize`. `customPageSize` (`{ "width", "height" }` in points) overrides it. |
@@ -488,6 +503,7 @@ use them.
 | `output-checks.js` | Checks: parsing the output as a browser would, selectors and row labels, accepting and relocating. |
 | `webview/test-builder.js` | The point-and-click test builder in the HTML preview. |
 | `webview/source-picker.js` | **Go to template**: from part of the page to the template line that made it (the marks come from `annotateSources` in `engine.js`). |
+| `webview/css-inspector.js` | The CSS inspector: which rules affect an element, and which of them win. |
 | `selectpdf-page.js` | The SelectPdf page from the settings: size, margins, scale. |
 | `webview/selectpdf-pages.js` | The SelectPdf pages view: lays the document out, finds where each page ends, and draws the sheets. |
 | `formatter.js` | Format Document: the layout, the `{%-` house style, and the before/after rendering check. |

@@ -14,6 +14,9 @@ const BUILDER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview'
 const BUILDER_STYLES = require('fs').readFileSync(path.join(__dirname, 'webview', 'test-builder.css'), 'utf8');
 // The HTML preview's "Go to template" picker (see webview/source-picker.js).
 const PICKER_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'source-picker.js'), 'utf8');
+// Its CSS inspector (see webview/css-inspector.js), which looks through the
+// picker's view of the PDF preview's pages, so goes after it.
+const INSPECTOR_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'css-inspector.js'), 'utf8');
 // The HTML preview's "SelectPdf pages" view (see webview/selectpdf-pages.js
 // and selectpdf-page.js), likewise.
 const PAGES_SCRIPT = require('fs').readFileSync(path.join(__dirname, 'webview', 'selectpdf-pages.js'), 'utf8');
@@ -221,10 +224,11 @@ function activate(context) {
         }
     }));
 
-    // The SelectPdf pages view draws from these settings, so open HTML
-    // previews are rendered again when they change.
+    // The SelectPdf pages view draws from these settings, and the CSS
+    // inspector is turned on by one, so open HTML previews are rendered again
+    // when they change.
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
-        if (!event.affectsConfiguration('reporterLiquidPreview.selectPdf')) return;
+        if (!['selectPdf', 'inspectOnHover'].some(name => event.affectsConfiguration('reporterLiquidPreview.' + name))) return;
         for (let id in htmlPreviews) {
             let { preview, panel } = htmlPreviews[id];
             refreshIfShown(preview, panel, () => refreshHtmlPanel(preview, panel));
@@ -781,7 +785,7 @@ async function refreshHtmlPanel(preview, panel) {
     }
     const selectPdf = selectPdfConfig(preview.templateUri, paged, panel.webview, { content: view === 'pdf' });
     const answered = Object.keys(preview.fieldAnswers || {}).length;
-    const chrome = buildHtmlPreviewChrome(rendered, selectPdf, { answered, source: view === 'source', templateName: preview.templateUri ? path.basename(preview.templateUri) : '' });
+    const chrome = buildHtmlPreviewChrome(rendered, selectPdf, { answered, source: view === 'source', templateName: preview.templateUri ? path.basename(preview.templateUri) : '', inspect: inspectConfig(preview.templateUri) });
     updatePreviewPanel(panel, preview, chrome + buildErrorPaneHtml(diagnostics), shown, htmlPreviewStyles, { defaultName, edit: preview.builderEdit || null }, true);
 }
 
@@ -868,9 +872,9 @@ function selectPdfConfig(templateUri, rendered, webview = null, { content = true
     let css = null;
     if (content) {
         try {
-            css = templateUri ? readCssForFrames(templateUri, webview) : '';
+            css = templateUri ? readCssForFrames(templateUri, webview) : [];
         } catch (err) {
-            css = '';
+            css = [];
         }
     }
     // A template's own definition.json sets its page in Reporter, over the
@@ -911,6 +915,17 @@ function templateDefinition(templateUri) {
     return Object.assign({ file }, definitionPageSettings(read.value));
 }
 
+// What the CSS inspector needs (see webview/css-inspector.js), or null when the
+// setting is off: the stylesheets the page links, in the order it links them.
+function inspectConfig(templateUri) {
+    if (vscode.workspace.getConfiguration('reporterLiquidPreview').get('inspectOnHover') !== true) return null;
+    try {
+        return { sheets: readCssForFrames(templateUri, null) };
+    } catch (err) {
+        return { sheets: [] };
+    }
+}
+
 // JSON that can sit inside a <script> element: no "</script>" can end it early.
 function scriptSafeJson(value) {
     return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -924,7 +939,7 @@ function scriptSafeJson(value) {
 // tab is showing): it runs to a node per token, many times the page's own, so
 // it is otherwise left empty and filled in when the tab is chosen. It goes in
 // blocks of lines (see highlightHtmlInBlocks), for Chromium to lay out.
-function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true, templateName = '' } = {}) {
+function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, source = true, templateName = '', inspect = null } = {}) {
     // The views are tabs: the document as it is filled in, the PDF it becomes
     // (when there are page settings to page it by) and the HTML behind it.
     const tab = (id, label, title, checked = false) =>
@@ -945,7 +960,8 @@ function buildHtmlPreviewChrome(rendered, selectPdf = null, { answered = 0, sour
     // Like the developer tools' element picker: see webview/source-picker.js.
     const pick = `<button type="button" class="lp-action lp-pick" data-lp-local="pick-source" data-template="${escapeHtml(templateName)}" aria-pressed="false" title="Go to template: point at part of the page and click to go to the line in the template that made it. Escape stops.">&#8982; Go to template</button>`;
     const toolbar = `<div class="lp-toolbar">${tabs}${reset}${pages}${pick}`
-        + `<button type="button" class="lp-action" data-lp-local="build-test" title="Build a test by clicking the parts of this page that should stay the way they are">Create test&hellip;</button></div>`;
+        + `<button type="button" class="lp-action" data-lp-local="build-test" title="Build a test by clicking the parts of this page that should stay the way they are">Create test&hellip;</button></div>`
+        + (inspect ? `<script type="application/json" id="lp-inspect-config">${scriptSafeJson(inspect)}</script>` : '');
     const sourcePanel = `<div class="lp-source">
 <div class="lp-source-hint">The HTML behind the Edit tab, as rendered with the current data and answers.</div>
 <pre>${source ? highlightHtmlInBlocks(formatHtml(rendered)) : ''}</pre>
@@ -1032,15 +1048,14 @@ function rebaseCssUrls(css, file, webview) {
         .replace(/(@import\s+)(?:"([^"]*)"|'([^']*)')/gi, (all, start, a, b) => `${start}"${rebase(a || b || '')}"`);
 }
 
-// The stylesheets as one piece of CSS for the SelectPdf pages view's frames,
-// which take them inline (see selectPdfConfig).
+// The stylesheets as [{ name, css }], in the order they're linked, for the
+// SelectPdf pages view's frames, which take them inline (see selectPdfConfig).
 function readCssForFrames(templateUri, webview) {
     return findCssPaths(templateUri)
         .map(p => {
             const text = readCssFile(p);
-            return `/* ${path.basename(p)} */\n${webview ? rebaseCssUrls(text, p, webview) : text}`;
-        })
-        .join('\n');
+            return { name: path.basename(p), css: webview ? rebaseCssUrls(text, p, webview) : text };
+        });
 }
 
 // Concatenated contents of the workspace/template CSS files, for inlining into
@@ -1532,6 +1547,7 @@ ${pages ? '<div id="lp-pages"></div>' : ''}
 </script>
 ${builder ? `<script nonce="${nonce}">${BUILDER_SCRIPT}</script>` : ''}
 ${pages ? `<script nonce="${nonce}">${PICKER_SCRIPT}</script>` : ''}
+${pages ? `<script nonce="${nonce}">${INSPECTOR_SCRIPT}</script>` : ''}
 ${pages ? `<script nonce="${nonce}">${PAGE_GEOMETRY_SCRIPT}${PAGES_SCRIPT}</script>` : ''}
 </body>
 </html>`;

@@ -488,10 +488,18 @@
         for (let i = 0; i < original.children.length && i < clone.children.length; i++) copyLook(m, original.children[i], clone.children[i]);
     }
 
+    // Note which of an element's own styles the paging set, so the CSS
+    // inspector (css-inspector.js) doesn't show them as the template's.
+    function markPaged(el, ...props) {
+        const before = (el.getAttribute('data-rlp-paged') || '').split(' ').filter(Boolean);
+        el.setAttribute('data-rlp-paged', [...new Set(before.concat(props))].join(' '));
+    }
+
     function applyBreak(doc, m, candidate, nextPageTop) {
         const a = candidate.apply;
         if (a.type === 'row') {
             alignTop(a.cells);
+            a.cells.forEach(cell => markPaged(cell, 'vertical-align'));
             for (const part of a.parts) applyBreak(doc, m, part, nextPageTop);
             return;
         }
@@ -585,6 +593,7 @@
             // so selectors such as p + p and :nth-child still match the same.
             const start = parseFloat(item.style.marginTop) || 0;
             settle(mt => item.el.style.setProperty('margin-top', mt + 'px', 'important'), () => m.top(item.el), target, start);
+            markPaged(item.el, 'margin-top');
             return;
         }
 
@@ -615,11 +624,12 @@
     }
 
     // A <style> at the start of <head> (before the template's own styles, so
-    // they win) or, with `last`, at its end.
-    function addStyle(doc, css, last = false) {
+    // they win) or, with `last`, at its end. `name` is what the CSS inspector
+    // (css-inspector.js) calls it; without one it's the preview's own.
+    function addStyle(doc, css, last = false, name = '') {
         if (!css) return;
         const style = doc.createElement('style');
-        style.setAttribute('data-rlp-injected', '');
+        style.setAttribute('data-rlp-injected', name);
         style.textContent = css;
         const head = doc.head || doc.documentElement;
         head.insertBefore(style, last ? null : head.firstChild);
@@ -646,8 +656,9 @@
             // The workspace CSS goes ahead of the template's own styles, as the
             // preview links it; customCss is SelectPdf's CustomCSS, which goes
             // after them.
-            addStyle(doc, config.css);
-            addStyle(doc, g.customCss, true);
+            // Each goes in at the start, so the last file first.
+            for (const { name, css } of (config.css || []).slice().reverse()) addStyle(doc, css, false, name);
+            addStyle(doc, g.customCss, true, 'selectPdf.customCss');
             addStyle(doc, PAGE_STYLES, true);
             // The text spacing calibration: on the body, so an element that
             // sets its own letter-spacing keeps it.
@@ -682,6 +693,7 @@
                     for (const item of wide) {
                         item.element.style.setProperty('max-width', '100%', 'important');
                         item.element.style.setProperty('box-sizing', 'border-box', 'important');
+                        markPaged(item.element, 'max-width', 'box-sizing');
                         if (!fitted.some(f => f.element === item.element)) fitted.push(item);
                     }
                 }
