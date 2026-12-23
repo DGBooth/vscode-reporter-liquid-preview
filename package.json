@@ -124,6 +124,11 @@
                     "default": true,
                     "description": "Once a day, when the extension starts, check GitHub for a newer release and offer to install it. \"Reporter Liquid: Check for Updates\" checks on demand either way."
                 },
+                "reporterLiquidPreview.inspectOnHover": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "HTML preview: pointing at part of the page in the Edit or PDF preview tab shows the element's name, the borders it's drawn with and the CSS rules that affect it, with what's overridden struck out."
+                },
                 "reporterLiquidPreview.dataFolders": {
                     "type": "array",
                     "items": { "type": "string" },

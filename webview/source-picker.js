@@ -115,9 +115,19 @@
         return { inPage: true, el: pageElementAt(sheet, event.clientX, event.clientY) };
     }
 
-    // On a sheet: the point in its page's frame, inside the part of the page
-    // the sheet shows (the frame runs on under the margins, cut off).
     function pageElementAt(sheet, x, y) {
+        const at = pointOnSheet(sheet, x, y);
+        if (!at) return null;
+        withFrameStyles(at.doc);
+        return at.el ? markedAround(at.el, at.doc.documentElement) : null;
+    }
+
+    // On a sheet: the point in its page's frame, inside the part of the page
+    // the sheet shows (the frame runs on under the margins, cut off). `el` is
+    // what's there; `left`, `top` and `scale` turn the frame's own positions
+    // back into the panel's, and `area` is the part shown. The CSS inspector
+    // (css-inspector.js) looks through this too.
+    function pointOnSheet(sheet, x, y) {
         const area = sheet.querySelector('.lp-sheet-content');
         const frame = area && area.querySelector('iframe');
         if (!frame || !frame.offsetWidth) return null;
@@ -126,11 +136,10 @@
         let doc;
         try { doc = frame.contentDocument; } catch (err) { return null; }
         if (!doc || !doc.documentElement || typeof doc.elementFromPoint !== 'function') return null;
-        withFrameStyles(doc);
         const rect = frame.getBoundingClientRect();
         const scale = rect.width / frame.offsetWidth;
-        const at = doc.elementFromPoint((x - rect.left) / scale, (y - rect.top) / scale);
-        return at ? markedAround(at, doc.documentElement) : null;
+        const el = doc.elementFromPoint((x - rect.left) / scale, (y - rect.top) / scale);
+        return { doc, el, left: rect.left, top: rect.top, scale, area: shown };
     }
 
     function withFrameStyles(doc) {
@@ -189,5 +198,5 @@
         if (b) b.setAttribute('aria-pressed', String(picking));
     });
 
-    root.__rlpPicker = { setPicking, isPicking: () => picking };
+    root.__rlpPicker = { setPicking, isPicking: () => picking, pointOnSheet };
 })(this);

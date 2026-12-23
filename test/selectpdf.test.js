@@ -254,7 +254,7 @@ test('the workspace CSS goes with it, inlined', async () => {
     fs.writeFileSync(path.join(dir, 'css', 'site.css'), 'p { color: green }');
     const templateUri = path.join(dir, 'report.liquid');
     const config = extension.selectPdfConfig(templateUri, '<p>x</p>');
-    assert.ok(config.css.includes('p { color: green }'));
+    assert.deepStrictEqual(config.css, [{ name: 'site.css', css: 'p { color: green }' }]);
     fs.rmSync(dir, { recursive: true, force: true });
 });
 

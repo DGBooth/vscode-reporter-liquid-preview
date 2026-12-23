@@ -153,6 +153,9 @@ files are separate processes, so state never leaks across a file.
 - **`preview-html.test.js`** — the preview document is assembled as a string, so
   escaping, unbalanced markup and a broken inline script would all fail
   silently. These check the document actually handed to the webview.
+- **`css-inspector.test.js`** — the CSS inspector: specificity, which
+  declaration wins and what part of a shorthand is overridden, and the card in
+  jsdom: only with the setting on, and without changing the page.
 - **`selectpdf.test.js`** — the "SelectPdf pages" view: the page, scale and
   content box worked out from the settings; where each page ends, on made-up
   positions (jsdom has no layout, so the measuring can't run here); the

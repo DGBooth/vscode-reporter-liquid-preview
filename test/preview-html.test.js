@@ -166,7 +166,7 @@ test('the preview allows only its own scripts: a nonce on each, and a policy nam
 
     const scripts = page.match(/<script\b[^>]*>/g);
     const ours = scripts.filter(tag => tag.includes(`nonce="${nonce}"`));
-    assert.strictEqual(ours.length, 4, 'the preview, the test builder, the template picker and the pages view');
+    assert.strictEqual(ours.length, 5, 'the preview, the test builder, the template picker, the CSS inspector and the pages view');
     // Whatever else is a script is data (the builder's styles) or the template's own, which has no nonce.
     for (const tag of scripts.filter(tag => !ours.includes(tag))) {
         assert.ok(tag === '<script>' || /type="(text\/plain|application\/json)"/.test(tag), tag);
