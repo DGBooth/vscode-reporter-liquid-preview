@@ -335,7 +335,13 @@
             try {
                 out.push({ source, rules: given && root.CSSStyleSheet.prototype.replaceSync ? parsedRules(given, unread) : sheet.cssRules });
             } catch (err) {
-                unread.push(source);
+                // The template's own <link>, written for where the finished
+                // document lives, doesn't load in the preview. It's no loss
+                // when the preview links that file itself, as it does
+                // universal.css and the css folder's.
+                const href = owner.getAttribute('href') || source;
+                const file = href.split(/[?#]/)[0].split('/').pop();
+                if (!config.sheets.some(sheet => sheet.name === file)) unread.push(href);
             }
         }
         return out;
