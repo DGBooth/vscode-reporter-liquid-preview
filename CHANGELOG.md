@@ -14,6 +14,8 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-23
+
 ### Added
 - **CSS inspector** in the HTML preview, for finding out why part of a page looks as it does: with the **Inspect On Hover** setting (`reporterLiquidPreview.inspectOnHover`, off by default) on, pointing at the page in the Edit or PDF preview tab shows the element's name and size, the borders it's really drawn with, and the CSS rules that affect it, with the file each is in and what's overridden struck out. Turning the setting on or off changes open previews straight away.
 

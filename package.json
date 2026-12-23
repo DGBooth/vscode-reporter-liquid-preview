@@ -2,7 +2,7 @@
     "name": "reporter-liquid-preview",
     "displayName": "Reporter Liquid Preview",
     "description": "Preview, edit, format and test Reporter Liquid templates",
-    "version": "1.20.0",
+    "version": "1.21.0",
     "publisher": "DGBooth",
     "license": "MIT",
     "engines": {
@@ -131,7 +131,9 @@
                 },
                 "reporterLiquidPreview.dataFolders": {
                     "type": "array",
-                    "items": { "type": "string" },
+                    "items": {
+                        "type": "string"
+                    },
                     "default": [],
                     "description": "Where data files (the .json crawl results) are kept, so other .json files aren't offered. Folders or globs, from the workspace folder: crawl-results, data/**/crawl-*.json. Empty looks everywhere.",
                     "markdownDescription": "Where data files (the `.json` crawl results) are kept, so other `.json` files aren't offered when you pick data for a preview or create tests. Folders or globs, from the workspace folder: `crawl-results`, `**/crawls`, `data/**/crawl-*.json`. A folder name is that folder at the workspace folder; `**/` goes to any depth. Empty looks everywhere."
@@ -141,7 +143,10 @@
                     "default": [],
                     "items": {
                         "type": "object",
-                        "required": ["template", "data"],
+                        "required": [
+                            "template",
+                            "data"
+                        ],
                         "properties": {
                             "template": {
                                 "type": "string",
@@ -150,8 +155,15 @@
                             "data": {
                                 "description": "The data files it's used with, by name or glob, or a list of them: NAL-*.json.",
                                 "oneOf": [
-                                    { "type": "string" },
-                                    { "type": "array", "items": { "type": "string" } }
+                                    {
+                                        "type": "string"
+                                    },
+                                    {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
                                 ]
                             }
                         }
