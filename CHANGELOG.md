@@ -14,6 +14,11 @@ version bump, so a version can include work committed before its bump.
 
 ## [Unreleased]
 
+## [1.21.1] - 2026-12-23
+
+### Fixed
+- The CSS inspector said a stylesheet couldn't be read when the template links it itself (`<link href="universal.css">`) and the preview had loaded and listed the same file. It now only names stylesheets whose rules really are missing, as the template writes them.
+
 ## [1.21.0] - 2026-12-23
 
 ### Added
